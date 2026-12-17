@@ -1,18 +1,27 @@
 # Instrumental
 
-Instrumental is a browser-based studio for trying a graphic on different materials. Start with a two-word poster, set the fold by hand, then see how much detail survives at a particular weave density. No account or image upload service is required.
+Instrumental is a local creative studio for seeing how a graphic holds up when its medium changes. Edit the lettering on a folded poster, try it on cloth, then adjust the words while looking at the finished weave. The web and Mac editions use the same renderer.
+
+## Mac download
+
+[Download Instrumental for Mac](https://github.com/e5uard/instrumental/raw/refs/heads/codex/instrumental-studio/public/Instrumental-Mac.zip) or click the round hand in the web studio. Unzip and drag **Instrumental.app** to Applications. The universal build targets Intel and Apple silicon on macOS 13.3 or later.
+
+This personal build is ad hoc signed and has no Apple notarization. If macOS blocks launch, the same ZIP includes **Instrumental Offline.html**. Open it in a current browser. No installation, internet connection or account is required for the offline editor. The web, native and standalone HTML editions use separate local storage.
 
 ## Try the reference workflow
 
-1. Edit **GREAT** in Box 2, or click the upper face to edit **TYPE**. Pull a circle to warp a corner. Drag the diamond to move the shared edge. Use **Detach text boxes** to move the faces independently.
-2. Select **Magic** once from the opening palette to try cobalt and pale ink. On a phone, open the swatches at the top right.
-3. Choose **Send to → Stitch Lab**. Drag across the weave diagram to change picks and up or down for sheen. Try about 120 picks and zoom in to see individual floats.
-4. Choose **Taffeta** and scroll the inspector to **Embroidery**. Set Layer 1 to **Embroidered**. Adjust stitch spacing and fill angle, then use **Crumple** and **Compare** to inspect the result.
-5. Export a PNG, or use the upper-left tool menu to return to the editable lettering.
+1. Edit **GREAT** in Box 2 or click the upper face to edit **TYPE**. Pull a circle to warp a corner. Drag the diamond to move the shared edge. Use **Detach text boxes** to move faces independently. **+ Box** adds a face and the **+** beside **Folds** saves the shape.
+2. Select **Magic** once from the opening palette to try cobalt and pale ink. On a phone, use the swatches button near the hand logo to open presets.
+3. Choose **Stitch Lab** from the top left or **Send to**. Drag across the weave diagram for picks and vertically for sheen. Try **120 picks**, then scroll or pinch to zoom into the threads.
+4. Choose **Taffeta** and scroll the inspector to **Embroidery**. Set Layer 1 to **Embroidered**. Adjust stitch spacing and fill angle. Pull the cloth directly to form a crease. Each drag is one undo step. Shift-drag or use the hand in the bottom bar to pan. **Lay flat** clears all pulls and crumpling.
+5. The **+** beside **Styles** or **Colour** opens the preset maker. Try “navy and ivory, chunky checked basket” or sample a reference image. Generation uses local rules for named colours, hex codes, weaves, density, sheen and patterns. A reference supplies its dominant colours, texture contrast and direction. Review the settings before saving.
+6. Use **Compare** to inspect the input to the selected instrument. **Export** saves the visible treatments as a PNG with 1800 pixels on the long edge. Guides, preview zoom, pan, comparison and mask views stay out of the file. The fabric scene includes its backdrop.
 
-**Send to** makes a fresh, flattened copy in the chosen tool. It replaces that destination's current work. **Switching tools** reopens the existing work when available. Opening an unused tool starts it from the visible composition. In Typefold, incoming images are placed behind the editable text.
+## One artwork and its history
 
-Scroll over a material to zoom, drag to pan, and use Fit to recenter. In Print Lab, drag to move the studio light and Shift-drag to pan. The print finish applies to the selected colour. The other tools offer extrusion, dot screens, engraving, spray and heat treatments.
+Both instrument menus work on the same document. Adding an instrument applies it after the visible treatments. Selecting an existing one reopens its controls. Typefold edits the source underneath. Use the eye beside an applied instrument to temporarily hide or show it. The × removes that treatment. The other instruments keep their settings. Each instrument can occur once.
+
+Open **Version history** beside the undo and redo arrows to save a named snapshot or revisit a recent state. Restoring a version is itself undoable. The current project, 40 recent undo steps, redo states, saved versions and custom presets are stored locally in IndexedDB when available. Clearing site data removes them. Imported images are fitted to 2400 pixels on the long edge. In Typefold, an import becomes the background. Opening an image in a lab replaces the underlying artwork and keeps the effects.
 
 | Shortcut | Action |
 | --- | --- |
@@ -20,8 +29,10 @@ Scroll over a material to zoom, drag to pan, and use Fit to recenter. In Print L
 | Ctrl/⌘ Z | Undo |
 | Ctrl/⌘ Shift Z | Redo |
 | Ctrl/⌘ S | Export artwork |
+| Shift + drag | Pan in Stitch Lab and Print Lab |
+| Escape | Close menus or comparison |
 
-## Run locally
+## Build
 
 Use Node.js 22.12+ or 24 and npm.
 
@@ -30,22 +41,20 @@ npm ci
 npm run dev
 ```
 
-Build and serve the static site with `npm run build` and `npm run preview`. Deploy the contents of `dist/` at the site root. The app bundles the typefaces used in the starter design.
+Build and serve the static site with `npm run build` and `npm run preview`. Deploy the contents of `dist/` at the site root. The studio bundles the typefaces used in the starter design.
 
 For browser tests, run `npx playwright install chromium` once, then `npm test`. Set `CHROMIUM_PATH` to an installed Chromium executable to use that instead. The tests build and serve the production bundle on port 4175.
 
-## How it works
+To rebuild the ZIP on a Mac, install the Xcode command line tools, Python 3 and Inkscape. Make sure `inkscape` is on PATH. Run `npm run mac`. The output is `dist/Instrumental-Mac.zip`. Copy it to `public/` to update the web download for subsequent builds. On Linux the cross-build uses Zig 0.13 and rcodesign 0.29 in place of Xcode. The verification script checks the two architectures, file permissions, ad hoc code hashes, sealed resources and ZIP integrity. Native launch and the AppKit file dialogs require testing on macOS.
 
-- Typefold measures the ink bounds of each text block and projects an alpha mask through an inverse homography. Shared corners keep neighbouring faces connected. The guide overlay is separate from the artwork.
-- Stitch Lab extracts a frequency-weighted palette from the image. Each material sample follows the weave repeat, yarn crown, sheen and surface displacement. Thin strokes use satin stitches. Wider areas use staggered fill stitches. A worker renders a quick preview while editing and a higher-resolution pass when the controls settle.
-- The other labs share the same image pipeline and run their effects in the worker. Print Lab uses per-colour finish masks. Engrave converts luminance to line or star coverage.
-- Export and handoff render the current settings at 1800 pixels on the long edge, independent of display zoom and comparison overlays. The fabric scene includes its backdrop. These are visual mockups. They do not generate embroidery machine files or calibrated print separations.
-- The latest session, including imported images, lives in IndexedDB when available. Clearing site data removes it. Undo history is in memory. Imports are rasterized to at most 2400 pixels on the long edge. Large originals and many overlapping layers can take longer on phones.
+## Rendering and limits
 
-## Decisions and next experiments
+- Typefold measures the ink bounds and maps text through an inverse homography. Each drag is limited before a face can turn inside out. Linked corners preserve a shared crease.
+- Stitch Lab samples artwork colours and models warp crossings, weft floats, yarn curvature and sheen. Thin strokes use satin stitches. Wider areas use staggered fill stitches. Pulls displace both the weave and the embroidered surface. The last 24 pulls contribute to the cloth. The local height gradient determines the lighting.
+- A draft worker follows edits. A separate detail pass starts when movement stops. With Stitch Lab last in the stack, zooming to 180% or higher renders a 2880-pixel inspection view. This costs more memory on phones.
+- Print Lab uses per-colour finish masks. Drag the artwork to move the light. Engrave converts luminance to line or star coverage. Extrusion Lab, DotGrid, Spray and Heat share the same compositing pipeline.
+- The outputs are visual simulations. They do not generate embroidery machine files or calibrated print separations.
 
-The primary question is whether lettering still reads when the medium changes. That motivated an editable starting composition, a direct handoff, and a comparison slider at the same zoom. The detailed stitch settings appear only when a yarn uses embroidery.
+## Next experiments
 
-- **Preserve material edits on revision.** The current exchange uses a flat snapshot. If designers often adjust a word after choosing a weave, add an explicit update from source that retains compatible yarn mappings. Test it with artwork that changes colour count.
-- **Simplify the phone inspector.** Observe how often users scroll past the diagram to reach embroidery. If that is the dominant path, remember the last open section and collapse the diagram on return.
-- **Measure fine detail.** Before adding more presets, compare previews with real stitched samples at several label heights. Use those differences to tune the satin threshold and flag strokes thinner than one yarn.
+Compare a printed and stitched sample at several label heights to tune the satin threshold and identify strokes thinner than one yarn. Test whether a warning helps people fix unreadable type before export. A portable project file would also make it possible to move editable work and its history between the web and Mac editions.

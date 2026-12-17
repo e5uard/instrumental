@@ -1,0 +1,14 @@
+Instrumental for Mac · 1.1
+
+Drag Instrumental.app into Applications and open it. This universal build
+runs on Apple silicon and Intel Macs with macOS 13.3 or later.
+
+This personal build has an ad hoc signature and is not Apple notarized.
+If macOS blocks launch, you can open Instrumental Offline.html in a
+current browser instead. Both editions work without an internet connection.
+Each keeps its own history locally. Choose one edition for a project.
+
+Drag the corners and diamonds to fold type. Choose Stitch Lab, then pull
+the fabric to shape it. Shift-drag to pan and scroll to zoom. Hide an
+effect from the instrument menu or remove it with ×. Click the history
+clock to name a snapshot. Export saves the full composition as PNG.

@@ -31,6 +31,7 @@ import {
   layer,
   layout,
   adjust,
+  readFold,
   folds,
   fonts,
   palettes,
@@ -310,6 +311,7 @@ export function TypePanel({
                 onChange={(i) =>
                   edit((a, l) => {
                     l.fold = i;
+                    readFold(l);
                     a.bi = i;
                   })
                 }
@@ -416,10 +418,24 @@ export function TypeRail({
   edit,
   magic,
   palette,
-}: TypeProps & { magic: () => void; palette: (i: number) => void }) {
+  create,
+}: TypeProps & {
+  create: (kind: string) => void;
+  magic: () => void;
+  palette: (i: number) => void;
+}) {
   return (
     <>
-      <h3>Folds</h3>
+      <h3>
+        Folds
+        <button
+          className="add"
+          title="Save fold preset"
+          onClick={() => create("fold")}
+        >
+          <Plus />
+        </button>
+      </h3>
       {folds.map((name, i) => (
         <Swatch
           key={name}
@@ -452,7 +468,16 @@ export function TypeRail({
           </svg>
         </Swatch>
       ))}
-      <h3>Colour</h3>
+      <h3>
+        Colour
+        <button
+          className="add"
+          title="New palette"
+          onClick={() => create("palette")}
+        >
+          <Plus />
+        </button>
+      </h3>
       <Swatch label="Magic" active={false} onClick={magic}>
         <b className="rainbow" />
       </Swatch>

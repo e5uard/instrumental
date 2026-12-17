@@ -28,6 +28,12 @@ export const palettes = [
   ["Ink", "#161519", "#eeeeea", "#ff682d"],
   ["Cherry", "#ed0000", "#000000", "#ffffff"],
   ["Peach", "#ffa18a", "#3e2f95", "#fff5e0"],
+  ["Saffron", "#ffb614", "#24211d", "#743040"],
+  ["Porcelain", "#f6f7ee", "#1232bb", "#ef391e"],
+  ["Moss", "#334937", "#e5ef89", "#ff9da7"],
+  ["Glacier", "#a7d6fb", "#061e43", "#f7faf1"],
+  ["Plum", "#4b1738", "#ffa9c8", "#f4cc62"],
+  ["Graphite", "#343537", "#babcc3", "#ffffff"],
   ["Pool", "#42cfc2", "#012935", "#fffeea"],
 ];
 export const styles = [
@@ -38,8 +44,19 @@ export const styles = [
   "Taffeta",
   "Chunky",
   "Vintage",
+  "Herringbone",
+  "Basket",
+  "Denim",
+  "Linen",
 ];
-export const weaves = ["Damask", "Satin", "Taffeta"];
+export const weaves = [
+  "Damask",
+  "Satin",
+  "Taffeta",
+  "Herringbone",
+  "Basket",
+  "Twill",
+];
 export const clothPresets = [
   [0, 640, 35],
   [0, 1050, 43],
@@ -48,6 +65,10 @@ export const clothPresets = [
   [2, 480, 28],
   [2, 120, 23],
   [0, 215, 12],
+  [3, 290, 38],
+  [4, 180, 28],
+  [5, 390, 21],
+  [2, 230, 9],
 ];
 export type Point = [number, number];
 export type Quad = [Point, Point, Point, Point];
@@ -146,6 +167,7 @@ export function move(l: Layer, i: number, k: number, p: Point) {
   if (other) other.q[k ^ (l.side ? 1 : 3)] = [...p];
 }
 export function adjust(l: Layer, property: "x" | "y" | "depth", value: number) {
+  const prior = l.boxes.map((b) => structuredClone(b.q));
   const diff = value - l[property];
   const [a, b] = seam(l),
     axis = l.side ? 1 : 0;
@@ -157,7 +179,8 @@ export function adjust(l: Layer, property: "x" | "y" | "depth", value: number) {
     else p[property === "x" ? 0 : 1] += diff / 100;
     move(l, l.fold, l.side ? 1 + i : 3 - i, p);
   });
-  l[property] = value;
+  constrain(l, prior);
+  readFold(l);
 }
 export function typeDefaults() {
   return {
@@ -192,11 +215,15 @@ export function material() {
     wobble: 25,
     roughness: 35,
     crumple: 0,
+    pulls: [] as Pull[],
+    motif: 0,
+    repeat: 12,
     margin: 10,
     back: "#29292c",
     shadow: 55,
   };
 }
+export type Pull = { x: number; y: number; dx: number; dy: number; r: number };
 export type Fabric = ReturnType<typeof material>;
 export const finishes = [
   "Base",
@@ -227,11 +254,8 @@ export const looks: Record<Tool, string[]> = {
   Spray: ["Mist", "Speckle", "Dust"],
   Heat: ["Thermal", "Infrared", "Solar"],
 };
-export function labDefaults(tool: Tool, src = "", aspect = 1) {
+export function labDefaults(tool: Tool) {
   return {
-    src,
-    aspect,
-    ratio: 0,
     cloth: material(),
     style: 0,
     ink: tool === "Engrave" ? "#10251b" : "#191822",
@@ -258,11 +282,21 @@ export type Project = {
   tool: Tool;
   type: TypeState;
   labs: Partial<Record<Tool, Lab>>;
+  order: Tool[];
+  muted: Tool[];
+  swatches: string[][];
+  samples: { name: string; cloth: Fabric }[];
+  shapes: { name: string; layer: Layer }[];
 };
 export const initial = (): Project => ({
   tool: "Typefold",
   type: typeDefaults(),
   labs: {},
+  order: [],
+  muted: [],
+  swatches: [],
+  samples: [],
+  shapes: [],
 });
 export function aspectOf(o: { ratio: number; aspect: number }) {
   return [clamp(o.aspect, 0.15, 6), 1, 9 / 16, 16 / 9][o.ratio];
@@ -272,4 +306,90 @@ export function dimensions(aspect: number, max = 1800) {
     Math.round(max * Math.min(1, aspect)),
     Math.round(max / Math.max(1, aspect)),
   ] as const;
+}
+
+export function applied(p: Project) {
+  return p.order.filter((t) => !p.muted.includes(t));
+}
+export function selectTool(p: Project, tool: Tool) {
+  if (tool !== "Typefold" && !p.order.includes(tool)) {
+    p.order.push(tool);
+    p.labs[tool] = labDefaults(tool);
+  }
+  p.muted = p.muted.filter((t) => t !== tool);
+  p.tool = tool;
+}
+export function removeTool(p: Project, tool: Tool) {
+  p.order = p.order.filter((t) => t !== tool);
+  p.muted = p.muted.filter((t) => t !== tool);
+  delete p.labs[tool];
+  if (p.tool === tool) p.tool = applied(p).at(-1) ?? "Typefold";
+}
+export function makeFlat(f: Fabric) {
+  f.crumple = 0;
+  f.pulls = [];
+}
+
+// A projective face has a horizon at a collapsed or reversed edge. Limit
+// the motion along the user's drag before that edge crosses another.
+export function constrain(layer: Layer, prior: Quad[]) {
+  const target = layer.boxes.map((b) => b.q);
+  function valid(fraction: number) {
+    const corners = target.map(
+      (quad, i) =>
+        quad.map(([x, y], j) => {
+          const [ox, oy] = prior[i][j];
+          return [ox + fraction * (x - ox), oy + fraction * (y - oy)];
+        }) as Quad,
+    );
+    return corners.every((q) =>
+      q.every(([x, y], k) => {
+        const [bx, by] = q[(k + 1) % 4],
+          [cx, cy] = q[(k + 2) % 4];
+        return (bx - x) * (cy - y) - (by - y) * (cx - x) > 0.001;
+      }),
+    );
+  }
+  if (valid(1)) return;
+  let low = 0,
+    high = 1;
+  for (let i = 0; i < 12; i++) {
+    const mid = (high + low) / 2;
+    if (valid(mid)) low = mid;
+    else high = mid;
+  }
+  layer.boxes.forEach(
+    (b, i) =>
+      (b.q = prior[i].map(([x, y], j) => [
+        x + (target[i][j][0] - x) * low,
+        y + (target[i][j][1] - y) * low,
+      ]) as Quad),
+  );
+}
+export function readFold(l: Layer) {
+  if (l.boxes.length < 2) return;
+  const [a, b] = seam(l),
+    ax = l.side ? 1 : 0,
+    perp = 1 - ax;
+  const center = (a[perp] + b[perp]) / 2;
+  const baseline =
+    0.045 +
+    (0.91 * (l.fold + 1)) / l.boxes.length -
+    (l.preset === 0 ? 0.025 : 0);
+  const delta = Math.round((center - baseline) * 100);
+  const shift = Math.round(
+    ((a[ax] + b[ax]) * 0.5 - (l.preset === 0 ? 0.4825 : 0.5)) * 100,
+  );
+  l.x = clamp(l.side ? delta : shift, -50, 50);
+  l.y = clamp(l.side ? shift : delta, -50, 50);
+  l.depth = clamp(
+    Math.round(
+      100 *
+        (1 -
+          (b[ax] - a[ax]) /
+            (l.preset === 1 ? 0.65 : l.preset === 2 ? 0.715 : 0.99)),
+    ),
+    -90,
+    90,
+  );
 }
