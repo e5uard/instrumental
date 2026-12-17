@@ -1,8 +1,29 @@
 import { useRef, type PointerEvent } from "react";
-import { move, seam, clamp, type Point, type Layer } from "./model";
+import {
+  move,
+  seam,
+  clamp,
+  constrain,
+  readFold,
+  type Point,
+  type Layer,
+  type Fabric,
+  aspectOf,
+} from "./model";
 import type { TypeProps } from "./TypePanel";
 
-export function Guides({ t, edit }: TypeProps) {
+import { clothProjection } from "./drape";
+
+export function Guides({
+  t,
+  edit,
+  textile,
+}: TypeProps & { textile: Fabric | null }) {
+  const projection = clothProjection(textile, aspectOf(t));
+  function position(point: Point) {
+    const [x, y] = projection?.project(point) ?? point;
+    return { left: x * 100 + "%", top: y * 100 + "%" };
+  }
   const drag = useRef<{
     x: number;
     y: number;
@@ -25,22 +46,43 @@ export function Guides({ t, edit }: TypeProps) {
     };
     edit((a) => {
       a.li = li;
-      if (kind === 4) a.layers[li].fold = index;
-      else a.bi = index;
+      const l = a.layers[li];
+      if (kind === 4) l.fold = index;
+      else {
+        a.bi = index;
+        if (kind < 4) {
+          const prev = l.side ? kind === 0 || kind === 3 : kind < 2;
+          l.fold = clamp(
+            prev ? index - 1 : index,
+            0,
+            Math.max(0, l.boxes.length - 2),
+          );
+        }
+      }
+      readFold(l);
     }, drag.current.key);
   };
   const update = (e: PointerEvent) => {
     const d = drag.current;
     if (!d) return;
-    const { width, height } = e.currentTarget.getBoundingClientRect();
-    const dx = (e.clientX - d.x) / width,
-      dy = (e.clientY - d.y) / height;
+    const { left, top, width, height } =
+      e.currentTarget.getBoundingClientRect();
+    function local(x: number, y: number) {
+      const xy: Point = [(x - left) / width, (y - top) / height];
+      return projection?.source(xy) ?? xy;
+    }
+    const [u, v] = local(d.x, d.y),
+      [x, y] = local(e.clientX, e.clientY);
+    const dx = x - u,
+      dy = y - v;
     const shift = ([x, y]: Point): Point => [
-      clamp(x + dx, -0.5, 1.5),
-      clamp(y + dy, -0.5, 1.5),
+      clamp(x + dx, 0, 1),
+      clamp(y + dy, 0, 1),
     ];
     edit((_, l) => {
       const b = d.layer.boxes[d.index];
+      const prior = d.layer.boxes.map((b) => b.q);
+      l.boxes.forEach((b, i) => (b.q = structuredClone(prior[i])));
       if (d.kind === 4) {
         const [first, second] = seam(d.layer, d.index);
         move(l, d.index, l.side ? 1 : 3, shift(first));
@@ -50,6 +92,8 @@ export function Guides({ t, edit }: TypeProps) {
       } else if (d.kind === 5) {
         b.q.forEach((v, k) => move(l, d.index, k, shift(v)));
       } else move(l, d.index, d.kind, shift(b.q[d.kind]));
+      constrain(l, prior);
+      readFold(l);
     }, d.key);
   };
   return (
@@ -63,7 +107,9 @@ export function Guides({ t, edit }: TypeProps) {
           l.boxes.map((b, j) => (
             <polygon
               key={i + "-" + j}
-              points={b.q.map(([x, y]) => x * 1000 + "," + y * 1000).join(" ")}
+              points={(projection?.outline(b.q) ?? b.q)
+                .map(([x, y]) => x * 1000 + "," + y * 1000)
+                .join(" ")}
               className={
                 t.guides && i === t.li
                   ? j === t.bi
@@ -82,7 +128,7 @@ export function Guides({ t, edit }: TypeProps) {
             key={k}
             className="corner"
             title="Drag to warp corner"
-            style={{ left: x * 100 + "%", top: y * 100 + "%" }}
+            style={position([x, y])}
             onPointerDown={(e) => start(e, t.bi, k)}
           />
         ))}
@@ -95,10 +141,7 @@ export function Guides({ t, edit }: TypeProps) {
               key={i}
               className="diamond"
               title="Drag to move fold"
-              style={{
-                left: (a[0] + b[0]) * 50 + "%",
-                top: (a[1] + b[1]) * 50 + "%",
-              }}
+              style={position([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])}
               onPointerDown={(e) => start(e, i, 4)}
             />
           );

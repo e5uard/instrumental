@@ -1,13 +1,14 @@
 {
   "name": "instrumental",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "playwright test"
+    "test": "playwright test",
+    "mac": "npm run build && python3 mac/package.py && python3 mac/verify.py dist/Instrumental-Mac.zip"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",

@@ -1,3 +1,4 @@
+import { drape } from "./drape";
 import { clamp, type Fabric } from "./model";
 import { nearest, rgb, type RGB } from "./palette";
 const { cos, sin, abs, floor, min, max, sqrt, PI } = Math;
@@ -34,9 +35,12 @@ export function weave(
   settings: Fabric,
   inks: RGB[],
   map: boolean,
+  detail = 1,
 ) {
   const { width: w, height: h, data } = image;
-  const result = new ImageData(w, h),
+  const W = Math.round(w * detail),
+    H = Math.round(h * detail);
+  const result = new ImageData(W, H),
     out = result.data;
   const f = settings,
     pad = f.margin / 100,
@@ -55,38 +59,29 @@ export function weave(
     cols = (rows * w) / h,
     sheen = f.sheen / 100,
     rough = f.roughness / 100;
-  const repeat = [5, 8, 2][f.weave],
+  const repeat = [5, 8, 2, 4, 4, 3][f.weave],
     theta = (f.angle * PI) / 180,
     cs = cos(theta),
     sn = sin(theta);
-  const phase = f.crumple * 2.7;
-  for (let y = 0; y < h; y++) {
-    const v = (y / h - pad) / scale;
-    for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4,
-        u = (x / w - pad) / scale;
+  const field =
+    !map && (f.crumple || f.pulls.length)
+      ? drape(f.pulls, f.crumple, w / h, pad)
+      : null;
+  const clarity = clamp(((H * scale) / rows - 0.75) / 2.75, 0.12, 1);
+  for (let y = 0; y < H; y++) {
+    const v = ((y + 0.5) / H - pad) / scale;
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4,
+        u = ((x + 0.5) / W - pad) / scale;
       const grain = noise(x, y) - 0.5;
-      let s = u,
-        t = v,
-        light = 1;
-      if (f.crumple) {
-        const a = 24 * u + 3 * sin(v * 5 + phase) + phase,
-          b = 16 * v + 4 * sin(6 * u + phase);
-        const c = 48 * (u * 0.67 + v * 0.45) + sin(14 * v) + phase,
-          d = 10 * v + u * 5;
-        const ridge = sin(a) * cos(d);
-        s += 0.014 * ridge + 0.006 * sin(b) + 0.003 * cos(c);
-        t += 0.014 * cos(b) * cos(a * 0.3) + 0.005 * sin(c);
-        light +=
-          0.17 * cos(a) * cos(d) -
-          0.13 * sin(b) * cos(a * 0.3) -
-          0.14 * ridge ** 6 +
-          0.055 * sin(c);
-      }
+      const fold = field?.((x + 0.5) / W, (y + 0.5) / H);
+      const s = u + (fold?.[0] ?? 0),
+        t = v + (fold?.[1] ?? 0),
+        light = 1 + (fold?.[2] ?? 0);
       const edge = min((min(s, 1 - s) * w) / h, t, 1 - t);
       const fuzz =
-        (noise(floor(t * h), 17) - 0.48) * 0.006 * rough +
-        (noise(floor(s * w), 4) - 0.48) * 0.006 * rough;
+        (noise(floor(t * 1250), 17) - 0.48) * 0.011 * rough +
+        (noise(floor(s * 1250), 4) - 0.48) * 0.011 * rough;
       let color: RGB,
         shade: number,
         glint = 0;
@@ -99,16 +94,32 @@ export function weave(
         shade = 1 - (f.shadow / 100) * Math.exp(-dist * 54);
         glint = grain * 2;
       } else {
-        const dx = map ? x / w : s,
-          dy = map ? y / h : t;
-        const row = floor(dy * rows);
-        const offset =
-          (((row * (f.weave === 1 ? 3 : 1)) % repeat) + repeat) % repeat;
-        const tx = dx * cols + (noise(row, 731) - 0.5) * rough * 0.7;
+        const dx = map ? x / W : s,
+          dy = map ? y / H : t;
+        const ty = dy * rows + rough * 0.07 * sin(dx * 43 + dy * 61);
+        const row = floor(ty);
+        const tx =
+          dx * cols +
+          (noise(row, 731) - 0.5) * rough * 0.5 +
+          0.08 * rough * sin(34 * dy);
         const col = floor(tx);
-        const source = sample(dx, dy);
+        const offset =
+          f.weave === 4
+            ? floor(row / 2) * 2
+            : row * [2, 3, 1, 1, 1, 1][f.weave];
+        const wobble =
+          (noise(
+            floor((dx * f.height) / f.density),
+            floor((dy * f.height) / f.density),
+          ) -
+            0.5) *
+          f.wobble *
+          0.000057;
+        const source =
+          runs && !map
+            ? sample(dx + wobble, dy + wobble * 0.4)
+            : sample(dx, dy);
         let index = sample((col + 0.5) / cols, (row + 0.5) / rows);
-
         if (map) {
           color = colors[source];
           shade = 1;
@@ -131,14 +142,15 @@ export function weave(
               ((dy * h + (dx * w - center) * slope) * f.height) /
               (h * f.density);
             const jitter = noise(floor(row), 88) - 0.5;
-            const strand = fract(row + 0.15 * jitter);
+            const strand = fract(row + (0.1 + f.wobble * 0.004) * jitter);
             const crown = sin(PI * strand);
             color = colors[source];
             shade =
-              (0.45 + 0.44 * crown) * (0.85 - 0.18 * across) + jitter * 0.21;
+              (0.49 + 0.46 * crown) * (0.88 - 0.21 * across) + jitter * 0.21;
             glint =
               cos(across * PI + 0.2) ** 6 * crown * (60 + 80 * sheen) +
-              grain * 18;
+              grain * 18 +
+              sin(strand * 27 + across * 11) * 6;
           } else {
             // Thread coordinates are measured in mm. Each row staggers the needle holes.
             const sx = ((dx * w) / h) * f.height,
@@ -154,10 +166,11 @@ export function weave(
             const highlight = sin(strand * PI + 0.26);
             const hole = 1 - Math.exp(-span * 8);
             color = colors[source];
-            shade =
-              (0.53 + 0.47 * curve) * (0.62 + 0.38 * hole) + jitter * 0.11;
+            shade = (0.45 + 0.55 * curve) * (0.4 + 0.6 * hole) + jitter * 0.11;
             glint =
-              (highlight ** 8 * (0.5 + sheen) * 74 + 12) * hole + grain * 21;
+              (highlight ** 8 * (0.5 + sheen) * 74 + 12) * hole +
+              grain * 21 +
+              sin(strand * 28 + along * 6) * 7;
             if (
               sample(
                 dx + jitter * f.wobble * 0.00011,
@@ -169,24 +182,71 @@ export function weave(
         } else {
           if (index && f.embroidered[index]) index = 0;
           // Long weft floats cross a short exposed warp on each repeat.
-          const p = fract((tx + offset) / repeat) * repeat;
-          const thread = fract(
-            dy * rows + (noise(col, 212) - 0.5) * rough * 0.22,
-          );
-          const over = p < 1;
-          const cross = over ? fract(tx) : thread;
-          const length = over ? thread : (p - 1) / (repeat - 1);
+          // A weft bends down around the warp. The shadow beneath it,
+          // individual fibres and the moving specular line share that bend.
+          const flipped = f.weave === 3 && Math.abs(floor(tx / 12) % 2) === 1;
+          const p =
+            fract((tx + (flipped ? -offset : offset)) / repeat) * repeat;
+          const gap =
+            f.weave === 4 ? 2 : f.weave === 0 ? 0.28 : f.weave === 1 ? 0.4 : 1;
+          const over = p < gap;
+          const cross = over
+            ? fract(p / Math.min(1, gap))
+            : fract(ty + (noise(col, 212) - 0.5) * rough * 0.1);
+          const length = over ? fract(ty / gap) : (p - gap) / (repeat - gap);
           const crown = sqrt(max(0, 1 - (2 * cross - 1) ** 2));
           const end = sin(PI * length);
-          const gleam = sin(cross * PI + 0.4) ** 8;
+          const taper = clamp(end * 3);
+          const fibre = sin(cross * 36 + length * 7 + grain * 0.7);
+          const gleam = sin(cross * PI + 0.49) ** 10;
           color = over ? warp : colors[index];
           const dye =
-            (noise(col, row) - 0.5) * rough * 0.28 +
-            (noise(row, 77) - 0.5) * rough * 0.19;
-          shade = (0.29 + 0.53 * crown) * (0.58 + 0.42 * sqrt(end)) + dye;
+            (noise(col, row) - 0.5) * rough * 0.18 +
+            (noise(row, 77) - 0.5) * rough * 0.16;
+          const binding = f.weave <= 1 && !over;
+          const thread =
+            (binding ? 0.14 + 0.7 * crown * crown : 0.18 + 0.65 * crown) *
+              (0.48 + 0.52 * sqrt(taper)) +
+            dye;
+          shade = 0.65 + (thread - 0.65) * clarity;
           glint =
-            (over ? 1 : 0.7) * gleam * end * sheen * 85 + grain * rough * 25;
-          if (index === 0) shade *= f.weave === 2 ? 0.76 : 0.93;
+            ((over ? 1 : 0.8) * gleam * sqrt(end) * sheen * 113 +
+              fibre * rough * 14) *
+              clarity +
+            grain * rough * 24;
+          if (over && gap < 1) glint += 135 * gleam * sqrt(end) * clarity;
+          if (binding && index) glint += 38 * gleam * sqrt(taper) * clarity;
+          if (index === 0) {
+            shade *= f.weave === 2 ? 0.73 : 0.91;
+            if (f.weave === 2) {
+              shade = 0.46 + (shade - 0.46) * 0.45;
+              glint *= 0.55;
+            }
+          }
+          if (f.motif) {
+            const a = (dx * f.repeat * w) / h,
+              b = dy * f.repeat;
+            const stripe =
+              f.motif === 1
+                ? cos((a + b) * tau)
+                : f.motif === 2
+                  ? cos(a * tau) * cos(b * tau)
+                  : sin(a * tau + sin(b * 5) * 2);
+            shade *= 0.84 + 0.16 * stripe;
+            if (stripe > 0.77) glint += 21 * sheen;
+          }
+          // At subpixel pitches integrate the warp coverage to avoid moiré.
+          if (index !== 0 && !f.warp && clarity < 1) {
+            const blend =
+              (1 - clarity) * (over ? 1 - gap / repeat : gap / repeat);
+            const second = over ? colors[index] : warp;
+            for (let k = 0; k < 3; k++)
+              out[i + k] =
+                ((1 - blend) * color[k] + blend * second[k]) * shade * light +
+                glint * light;
+            out[i + 3] = 255;
+            continue;
+          }
           if (f.style === 6) glint += noise(col, row) * 18;
         }
         if (!map) {

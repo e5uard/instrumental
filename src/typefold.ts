@@ -191,7 +191,24 @@ export function drawType(t: TypeState, img?: HTMLImageElement, max = 1800) {
   g.fillRect(0, 0, w, h);
   if (t.fill === 2 && img) paintImage(g, img);
   const out = g.getImageData(0, 0, w, h);
-  t.layers.forEach((l) => l.boxes.forEach((b) => face(out, b)));
+  t.layers.forEach((l) =>
+    l.boxes.forEach((b, i) => {
+      if (l.detached || l.boxes.length === 1) {
+        face(out, b);
+        return;
+      }
+      // Leave a narrow strip at the crease so adjacent inks never touch.
+      const q = b.q.map((v, k) => {
+        const start = l.side ? k === 0 || k === 3 : k < 2;
+        if (start ? i === 0 : i === l.boxes.length - 1) return v;
+        const far = b.q[k ^ (l.side ? 1 : 3)];
+        const distance = Math.hypot(far[0] - v[0], far[1] - v[1]);
+        const inset = Math.min(0.05, 0.0046 / distance);
+        return [v[0] + (far[0] - v[0]) * inset, v[1] + (far[1] - v[1]) * inset];
+      }) as Quad;
+      face(out, { ...b, q });
+    }),
+  );
   if (t.copy) {
     let seed = 5;
     for (let i = 0; i < out.data.length; i += 4) {

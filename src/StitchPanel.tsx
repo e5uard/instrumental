@@ -1,5 +1,12 @@
-import { Columns2 } from "lucide-react";
-import { clamp, styles, weaves, clothPresets, type Fabric } from "./model";
+import { Columns2, Plus } from "lucide-react";
+import {
+  makeFlat,
+  clamp,
+  styles,
+  weaves,
+  clothPresets,
+  type Fabric,
+} from "./model";
 import { Section, Choice, Slide, Color, Swatch } from "./controls";
 
 type FabricProps = {
@@ -10,7 +17,7 @@ type FabricProps = {
 function Draft({ f, edit }: FabricProps) {
   const n = Math.round(10 + f.picks / 92),
     pitch = 268 / n,
-    float = [4, 7, 1][f.weave];
+    float = [4, 7, 1, 3, 2, 2][f.weave];
   const y = (i: number) => 113 + (i % (float + 1) === 0 ? 10 : -10);
   let path = "M14 " + y(0);
   for (let i = 1; i <= n; i++) {
@@ -120,12 +127,13 @@ function Draft({ f, edit }: FabricProps) {
         <path d="M75 137H96m-21 -2v4m21 -4v4" stroke="#999" />
       </svg>
       <Choice
-        options={weaves}
+        options={weaves.slice(0, 3)}
         value={f.weave}
         onChange={(i) =>
           edit((a) => {
             a.weave = i;
-            a.style = i * 2;
+            a.style = [0, 2, 4, 7, 8, 9][i];
+            a.motif = 0;
           })
         }
       />
@@ -187,7 +195,10 @@ export function StitchPanel(
             <Columns2 />
           </button>
         </h3>
-        <p>Turn artwork into a woven label, with embroidery on top.</p>
+        <p>
+          Drag fabric to shape it. Shift-drag to pan. Set a yarn to Embroidered
+          to add stitches.
+        </p>
         <Section title="Yarns" number="01">
           {slider("count", "Yarns", 2, 8, "")}
           <button className="dark" aria-pressed={map} onClick={toggle}>
@@ -248,8 +259,15 @@ export function StitchPanel(
         </Section>
         <Section title="Fabric" number="03" open={false}>
           {slider("roughness", "Roughness", 0, 100)}
-          <button onClick={() => edit((a) => (a.crumple = a.crumple ? 0 : 1))}>
-            {f.crumple ? "Lay flat" : "Crumple"}
+          <button
+            onClick={() =>
+              edit((a) => {
+                if (a.crumple || a.pulls.length) makeFlat(a);
+                else a.crumple = 1;
+              })
+            }
+          >
+            {f.crumple || f.pulls.length ? "Lay flat" : "Crumple"}
           </button>
         </Section>
         <Section title="Scene" number="04" open={false}>
@@ -272,10 +290,20 @@ export const backdrops = [
   "#827564",
   "#1d503f",
 ];
-export function StitchRail({ f, edit, palette }: FabricProps) {
+export function StitchRail({
+  f,
+  edit,
+  palette,
+  create,
+}: FabricProps & { create: () => void }) {
   return (
     <>
-      <h3>Styles</h3>
+      <h3>
+        Styles
+        <button className="add" title="New material" onClick={create}>
+          <Plus />
+        </button>
+      </h3>
       {styles.map((name, i) => (
         <Swatch
           key={name}
@@ -284,6 +312,8 @@ export function StitchRail({ f, edit, palette }: FabricProps) {
           onClick={() =>
             edit((a) => {
               a.style = i;
+              a.motif = 0;
+              a.roughness = [35, 25, 15, 12, 35, 48, 68, 35, 52, 61, 83][i];
               [a.weave, a.picks, a.sheen] = clothPresets[i];
             })
           }

@@ -1,7 +1,13 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { get, set } from "idb-keyval";
+import { useHistory, Versions, restoreSession } from "./history";
+import { Library, Creator } from "./Library";
+import { exportPNG } from "./export";
 import {
+  History,
+  Eye,
+  EyeOff,
+  Hand,
   Undo2,
   Redo2,
   ChevronDown,
@@ -19,8 +25,11 @@ import {
   SwatchBook,
 } from "lucide-react";
 import {
-  initial,
-  type Project,
+  applied,
+  selectTool,
+  removeTool,
+  makeFlat,
+  type Pull,
   type Tool,
   type Lab,
   type Fabric,
@@ -29,29 +38,26 @@ import {
   aspectOf,
   dimensions,
   typeDefaults,
-  labDefaults,
   palettes,
   clamp,
 } from "./model";
 import { decode, surface } from "./typefold";
-import { useArtwork, fullSize } from "./useArtwork";
+import { usePinch } from "./usePinch";
+import { useArtwork } from "./useArtwork";
 import { TypePanel, TypeRail, type TypeProps } from "./TypePanel";
 import { Guides } from "./Guides";
 import { StitchPanel, StitchRail } from "./StitchPanel";
 import { LabPanel, LabRail } from "./LabPanel";
 import "./style.css";
 
-const storageKey = "instrumental-v1";
 const fit = { zoom: 1, x: 0, y: 0 };
-function App({ start }: { start: Project }) {
-  const [p, show] = useState(start),
-    current = useRef(p);
-  const past = useRef<Project[]>([]),
-    future = useRef<Project[]>([]),
-    group = useRef({ key: "", time: 0 });
+function App({ start }: { start: Awaited<ReturnType<typeof restoreSession>> }) {
   const [menu, setMenu] = useState(""),
     [note, notify] = useState(""),
     [busy, wait] = useState(false);
+  const { session, change, history, save, push } = useHistory(start, notify);
+  const p = session.now.project;
+  const [panMode, setPan] = useState(false);
   const [map, setMap] = useState(false),
     [compare, setCompare] = useState(false),
     [split, setSplit] = useState(50);
@@ -59,42 +65,26 @@ function App({ start }: { start: Project }) {
     [rail, setRail] = useState(false);
   const input = useRef<HTMLInputElement>(null),
     left = useRef<HTMLElement>(null),
+    right = useRef<HTMLElement>(null),
     board = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const pan = useRef({ x: 0, y: 0 });
   const { tool, type: t } = p,
     lab = p.labs[tool],
     stitch = tool === "Stitch Lab",
     print = tool === "Print Lab";
-  const aspect = aspectOf(lab || t);
-  const { ref, colors, error } = useArtwork(p, map, view.zoom);
-  function change(fn: (p: Project) => void, key = "") {
-    const old = current.current,
-      next = { ...old, labs: { ...old.labs } };
-    // Share immutable image strings and inactive tools between undo entries.
-    const active = old.labs[old.tool];
-    if (active)
-      next.labs[old.tool] = {
-        ...structuredClone({ ...active, src: "" }),
-        src: active.src,
-      };
-    next.type = {
-      ...structuredClone({ ...old.type, image: "" }),
-      image: old.type.image,
-    };
-    fn(next);
-    if (
-      !key ||
-      group.current.key !== key ||
-      performance.now() - group.current.time > 650
-    ) {
-      past.current.push(old);
-      if (past.current.length > 45) past.current.shift();
-    }
-    group.current = { key, time: performance.now() };
-    future.current = [];
-    current.current = next;
-    show(next);
-  }
+  const aspect = aspectOf(t);
+  const { ref, colors, original, error } = useArtwork(p, map, view.zoom);
+  const effects = applied(p);
+  useEffect(() => {
+    if (!effects.length) setView(fit);
+  }, [effects.length]);
+  const textile = effects.includes("Stitch Lab")
+    ? p.labs["Stitch Lab"]!.cloth
+    : null;
+  const pull = useRef<{ start: Pull; previous: Pull[]; key: string } | null>(
+    null,
+  );
   const edit: TypeProps["edit"] = (fn, key) =>
     change((a) => {
       const t = a.type,
@@ -105,33 +95,24 @@ function App({ start }: { start: Project }) {
     change((a) => fn(a.labs[tool]!), key);
   const fabric = (fn: (f: Fabric) => void, key?: string) =>
     changeLab((a) => fn(a.cloth), key);
-  function history(redo = false) {
-    const next = (redo ? future : past).current.pop();
-    if (!next) return;
-    (redo ? past : future).current.push(current.current);
-    current.current = next;
-    group.current.key = "";
-    show(next);
-  }
   useEffect(() => {
-    const id = setTimeout(
-      () =>
-        set(storageKey, p).catch(() =>
-          notify("Storage unavailable. Export before closing."),
-        ),
-      350,
-    );
-    return () => clearTimeout(id);
-  }, [p]);
-  useEffect(() => {
-    setView(fit);
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+      stage.current?.animate(
+        [
+          { scale: 1, filter: "brightness(1)" },
+          { scale: 0.984, filter: "brightness(.92)", offset: 0.28 },
+          { scale: 1, filter: "brightness(1)" },
+        ],
+        { duration: 420, easing: "cubic-bezier(.27,.65,.3,1)" },
+      );
+    setPan(false);
     setCompare(false);
     setMap(false);
     setRail(false);
     setSplit(50);
     left.current?.scrollTo(0, 0);
     document.title = "Instrumental — " + tool;
-  }, [tool, lab?.src]);
+  }, [tool]);
   useEffect(() => {
     if (!note) return;
     const id = setTimeout(() => notify(""), 3000);
@@ -145,7 +126,13 @@ function App({ start }: { start: Project }) {
         setCompare(false);
         return;
       }
-      if ((e.target as HTMLElement).matches("textarea,input,select")) return;
+      if (
+        (e.target as HTMLElement).matches(
+          "textarea,input:not([type=range]),select",
+        ) &&
+        !(e.key.toLowerCase() === "s" && (e.ctrlKey || e.metaKey))
+      )
+        return;
       if (e.metaKey || e.ctrlKey) {
         if (e.key.toLowerCase() === "z" || e.key === "y") {
           e.preventDefault();
@@ -174,16 +161,9 @@ function App({ start }: { start: Project }) {
     });
   const magic = () => {
     const i = palettes.findIndex((c) => c[1] === t.bg);
-    pick(i === 5 ? 2 : (i + 1) % palettes.length);
+    // Keep cobalt one click from the opening poster, then visit every palette.
+    pick(i === 5 ? 2 : i === 4 ? 6 : i === 1 ? 5 : (i + 1) % palettes.length);
   };
-  function load(src: string, aspect: number, to: Tool) {
-    change((a) => {
-      a.tool = to;
-      if (to === "Typefold") {
-        Object.assign(a.type, { image: src, aspect, fill: 2, ratio: 0 });
-      } else a.labs[to] = labDefaults(to, src, aspect);
-    });
-  }
   async function run(task: () => Promise<void>) {
     if (busy) return;
     wait(true);
@@ -208,33 +188,35 @@ function App({ start }: { start: Project }) {
           ...dimensions(ratio, Math.min(2400, Math.max(img.width, img.height))),
         );
         g.drawImage(img, 0, 0, g.canvas.width, g.canvas.height);
-        load(g.canvas.toDataURL(), ratio, tool);
+        const image = g.canvas.toDataURL();
+        change(
+          (a) => {
+            if (lab) {
+              a.type = typeDefaults();
+              a.type.layers[0].boxes.forEach((b) => (b.text = ""));
+            }
+            Object.assign(a.type, { image, aspect: ratio, fill: 2, ratio: 0 });
+          },
+          "",
+          "Open image",
+        );
+        setView(fit);
       } finally {
         URL.revokeObjectURL(url);
       }
     });
   }
-  function output(to?: Tool) {
-    return run(async () => {
-      const canvas = await fullSize(p);
-      if (to) load(canvas.toDataURL(), aspect, to);
-      else {
-        const blob = await new Promise<Blob>((resolve, reject) =>
-          canvas.toBlob((b) => (b ? resolve(b) : reject())),
-        );
-        const link = document.createElement("a");
-        link.href = URL.createObjectURL(blob);
-        link.download = tool.toLowerCase().replace(" ", "-") + ".png";
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 3000);
-      }
-    });
+  function output() {
+    return run(() => exportPNG(p));
   }
   function select(to: Tool) {
     setMenu("");
     if (to === tool) return;
-    if (to === "Typefold" || p.labs[to]) change((a) => (a.tool = to));
-    else void output(to);
+    change((a) => selectTool(a, to), "", to);
+  }
+  function remove(to: Tool) {
+    change((a) => removeTool(a, to), "", "Remove " + to);
+    setMenu("");
   }
   const open = () => input.current?.click();
   const compareToggle = () => {
@@ -254,8 +236,60 @@ function App({ start }: { start: Project }) {
         y: y + ((v.y - y) * z) / v.zoom,
       };
     });
+  const pinch = usePinch(view, setView);
+  const begin = (e: PointerEvent<HTMLDivElement>) => {
+    if (!effects.length) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (pinch.down(e)) {
+      pull.current = null;
+      return;
+    }
+    pan.current = { x: e.clientX - view.x, y: e.clientY - view.y };
+    const rect = board.current!.getBoundingClientRect();
+    const margin = (lab?.cloth.margin ?? 0) / 100;
+    const x =
+      ((e.clientX - rect.left) / rect.width - margin) / (1 - 2 * margin);
+    const y =
+      ((e.clientY - rect.top) / rect.height - margin) / (1 - 2 * margin);
+    pull.current =
+      stitch &&
+      !map &&
+      !panMode &&
+      !e.shiftKey &&
+      e.button === 0 &&
+      x >= 0 &&
+      x <= 1 &&
+      y >= 0 &&
+      y <= 1
+        ? {
+            start: { x, y, dx: 0, dy: 0, r: 0.245 },
+            previous: lab!.cloth.pulls.slice(-23),
+            key: "pull" + e.timeStamp,
+          }
+        : null;
+  };
   const drag = (e: PointerEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    if (!e.currentTarget.hasPointerCapture(e.pointerId) || pinch.move(e))
+      return;
+    const d = pull.current;
+    if (d) {
+      const r = board.current!.getBoundingClientRect();
+      const m = lab!.cloth.margin / 100;
+      const dx = ((e.clientX - r.left) / r.width - m) / (1 - 2 * m) - d.start.x;
+      const dy = ((e.clientY - r.top) / r.height - m) / (1 - 2 * m) - d.start.y;
+      fabric((f) => {
+        f.pulls = [
+          ...d.previous,
+          {
+            ...d.start,
+            dx,
+            dy,
+            r: clamp(0.15 + Math.hypot(dx * aspect, dy) * 0.94, 0.15, 0.43),
+          },
+        ];
+      }, d.key);
+      return;
+    }
     if (print && !e.shiftKey) {
       const rect = board.current!.getBoundingClientRect();
       changeLab(
@@ -275,14 +309,49 @@ function App({ start }: { start: Project }) {
       }));
   };
   const items = (send: boolean) => (
-    <div className="menu">
-      {send && <p>Send as a flat PNG to</p>}
+    <div className="menu instruments">
+      <p>{send ? "Apply to this composition" : "On this artwork"}</p>
+      {!send &&
+        ["Typefold" as Tool, ...p.order].map((s) => (
+          <div key={s} className="instrument">
+            <button onClick={() => select(s)}>
+              {s}
+              {s === tool && <Check />}
+            </button>
+            {s !== "Typefold" && (
+              <>
+                <button
+                  title={(p.muted.includes(s) ? "Show " : "Hide ") + s}
+                  onClick={() =>
+                    change((a) => {
+                      if (a.muted.includes(s))
+                        a.muted = a.muted.filter((x) => x !== s);
+                      else {
+                        a.muted.push(s);
+                        if (s === a.tool)
+                          a.tool = applied(a).at(-1) ?? "Typefold";
+                      }
+                    })
+                  }
+                >
+                  {p.muted.includes(s) ? <EyeOff /> : <Eye />}
+                </button>
+                <button title={"Remove " + s} onClick={() => remove(s)}>
+                  <X />
+                </button>
+              </>
+            )}
+          </div>
+        ))}
+      {!send && p.order.length < tools.length - 1 && <p>Add instrument</p>}
       {tools
-        .filter((s) => !send || s !== tool)
+        .filter((s) =>
+          send ? s !== tool : s !== "Typefold" && !p.order.includes(s),
+        )
         .map((s) => (
-          <button key={s} onClick={() => (send ? output(s) : select(s))}>
+          <button key={s} onClick={() => select(s)}>
             {s}
-            {s === tool && <Check />}
+            {p.order.includes(s) || s === "Typefold" ? <Check /> : <Plus />}
           </button>
         ))}
     </div>
@@ -293,6 +362,7 @@ function App({ start }: { start: Project }) {
   const margin = stitch && !map ? lab!.cloth.margin : 0;
   return (
     <main
+      data-space={tool}
       className={print ? "printing" : ""}
       onPointerDown={(e) => {
         if (!(e.target as HTMLElement).closest(".popup,.modal")) setMenu("");
@@ -303,8 +373,7 @@ function App({ start }: { start: Project }) {
         if (e.dataTransfer.files[0]) void openFile(e.dataTransfer.files[0]);
       }}
     >
-      <header>
-        <img src="/mark.svg" alt="Instrumental" />
+      <header className="glass">
         <div className="popup">
           <button
             className="tool"
@@ -315,23 +384,60 @@ function App({ start }: { start: Project }) {
           </button>
           {menu === "tools" && items(false)}
         </div>
+        {lab && (
+          <button
+            className="cancel"
+            title={"Cancel " + tool}
+            onClick={() => remove(tool)}
+          >
+            <X />
+          </button>
+        )}
         <div className="history">
           <button
             title="Undo"
-            disabled={!past.current.length}
+            disabled={!session.past.length}
             onClick={() => history()}
           >
             <Undo2 />
           </button>
           <button
             title="Redo"
-            disabled={!future.current.length}
+            disabled={!session.future.length}
             onClick={() => history(true)}
           >
             <Redo2 />
           </button>
+          <div className="popup">
+            <button
+              title="Version history"
+              aria-expanded={menu === "history"}
+              onClick={() => setMenu(menu === "history" ? "" : "history")}
+            >
+              <History />
+            </button>
+            {menu === "history" && (
+              <Versions
+                session={session}
+                save={(name) => save(name, ref.current!)}
+                restore={(e) => {
+                  push({ ...e, name: "Restored " + e.name, time: Date.now() });
+                  setMenu("");
+                  setView(fit);
+                }}
+                close={() => setMenu("")}
+              />
+            )}
+          </div>
         </div>
       </header>
+      <button
+        className="brand"
+        title="About Instrumental"
+        onClick={() => setMenu("about")}
+      >
+        <img src="/mark.svg" alt="Instrumental" />
+      </button>
       <input
         hidden
         ref={input}
@@ -349,10 +455,10 @@ function App({ start }: { start: Project }) {
           {ratios.map((r, i) => (
             <button
               key={r}
-              aria-pressed={(lab || t).ratio === i}
+              aria-pressed={t.ratio === i}
               onClick={() => {
                 setView(fit);
-                change((a) => ((a.labs[tool] || a.type).ratio = i));
+                change((a) => (a.type.ratio = i));
               }}
             >
               <i />
@@ -409,10 +515,12 @@ function App({ start }: { start: Project }) {
         </button>
       </nav>
       <div className="workspace">
+        <div className="atmosphere" key={tool} />
         <div
-          className={"stage " + (lab ? "pan" : "")}
+          ref={stage}
+          className={"stage " + (effects.length ? "pan" : "")}
           onWheel={(e) => {
-            if (!lab) return;
+            if (!effects.length) return;
             const r = e.currentTarget.getBoundingClientRect();
             zoom(
               Math.exp(-e.deltaY * 0.0018),
@@ -420,10 +528,10 @@ function App({ start }: { start: Project }) {
               e.clientY - r.top - r.height / 2,
             );
           }}
-          onPointerDown={(e) => {
-            if (!lab) return;
-            pan.current = { x: e.clientX - view.x, y: e.clientY - view.y };
-            e.currentTarget.setPointerCapture(e.pointerId);
+          onPointerDown={begin}
+          onLostPointerCapture={(e) => {
+            pinch.end(e.pointerId);
+            pull.current = null;
           }}
           onPointerMove={drag}
         >
@@ -444,18 +552,26 @@ function App({ start }: { start: Project }) {
             }}
           >
             <canvas aria-label={tool + " artwork"} ref={ref} />
-            {!lab && <Guides t={t} edit={edit} />}
-            {lab && compare && (
+            {!lab && (
+              <div
+                className="guide-area"
+                style={{ inset: (textile?.margin ?? 0) + "%" }}
+              >
+                <Guides t={t} edit={edit} textile={textile} />
+              </div>
+            )}
+            {lab && (
               <div
                 className="before"
                 style={{
+                  visibility: compare ? "visible" : "hidden",
                   clipPath: "inset(0 " + (100 - split) + "% 0 0)",
                   background: lab.cloth.back,
                 }}
               >
-                <img
-                  src={lab.src}
-                  alt="Original"
+                <canvas
+                  ref={original}
+                  aria-label="Original"
                   style={{
                     width: 100 - 2 * margin + "%",
                     height: 100 - 2 * margin + "%",
@@ -507,13 +623,15 @@ function App({ start }: { start: Project }) {
         )}
       </aside>
       <aside
+        ref={right}
         className={"rail glass " + (rail ? "expanded" : "")}
         key={"rail" + tool}
       >
+        <Library p={p} change={change} />
         {!lab ? (
-          <TypeRail {...typeProps} palette={pick} />
+          <TypeRail {...typeProps} palette={pick} create={setMenu} />
         ) : stitch ? (
-          <StitchRail {...fabricProps} />
+          <StitchRail {...fabricProps} create={() => setMenu("material")} />
         ) : (
           <LabRail {...labProps} />
         )}
@@ -535,8 +653,15 @@ function App({ start }: { start: Project }) {
               >
                 Crumple
               </button>
-              <button onClick={() => fabric((a) => (a.crumple = 0))}>
+              <button title="Clear folds" onClick={() => fabric(makeFlat)}>
                 Lay flat
+              </button>
+              <button
+                title="Pan fabric (or Shift-drag)"
+                aria-pressed={panMode}
+                onClick={() => setPan((v) => !v)}
+              >
+                <Hand />
               </button>
             </>
           ) : print ? (
@@ -573,6 +698,11 @@ function App({ start }: { start: Project }) {
         </div>
       ) : (
         <div className="hint glass">
+          {effects.length > 0 && (
+            <button title="Fit view" onClick={() => setView(fit)}>
+              <Scan />
+            </button>
+          )}
           {t.guides
             ? "Drag a dot to warp a corner · a diamond to move a fold"
             : "Drag text to move it · G to show guides"}
@@ -591,6 +721,18 @@ function App({ start }: { start: Project }) {
             (error ? "Preview failed. Try another image." : "Rendering…")}
         </div>
       )}
+      {["palette", "fold", "material"].includes(menu) && (
+        <Creator
+          p={p}
+          kind={menu}
+          close={() => setMenu("")}
+          change={(fn) => {
+            change(fn, "", "Save " + menu);
+            right.current?.scrollTo(0, 0);
+          }}
+          inks={colors}
+        />
+      )}
       {menu === "about" && (
         <div className="shade">
           <div className="modal card" role="dialog" aria-label="About">
@@ -601,14 +743,14 @@ function App({ start }: { start: Project }) {
               </button>
             </h3>
             <p>
-              Shape text in Typefold, then use Send to for a fresh, flattened
-              copy in another tool. Switch tools at the top left to revisit an
-              edit. Sending again replaces that tool’s copy.
+              Choose an instrument to apply it to the shared artwork. Use the
+              eye to hide a treatment or × to remove it. Select Typefold to edit
+              the lettering underneath.
             </p>
             <p>
-              Drag corners and diamonds to fold type. In Stitch Lab, scroll to
-              zoom and drag to pan. Use Compare to inspect the original. In
-              Print Lab, drag to move the light or hold Shift to pan.
+              Pull the fabric to shape it. Shift-drag or use the hand to pan.
+              Scroll or pinch to zoom. In Print Lab, drag to move the studio
+              light.
             </p>
             <p>
               G toggles guides. Ctrl or ⌘ with Z undoes an edit, Shift Z redoes
@@ -616,9 +758,15 @@ function App({ start }: { start: Project }) {
               print are visual simulations.
             </p>
             <p>
-              Images and edits stay in this browser. The latest session is saved
+              Images and edits stay on this device. The latest session is saved
               locally when storage is available.
             </p>
+            {location.protocol.startsWith("http") && (
+              <a href="/Instrumental-Mac.zip" download className="mac-download">
+                <Download />
+                Download for Mac · Universal
+              </a>
+            )}
           </div>
         </div>
       )}
@@ -626,7 +774,7 @@ function App({ start }: { start: Project }) {
   );
 }
 async function boot() {
-  const saved = await get<Project>(storageKey).catch(() => undefined);
+  const saved = await restoreSession();
   await Promise.all(
     ["Open Sans", "Inter", "Anton", "Space Mono", "Bodoni Moda"].flatMap((f) =>
       ["", "italic "].map((style) =>
@@ -634,8 +782,6 @@ async function boot() {
       ),
     ),
   );
-  createRoot(document.getElementById("root")!).render(
-    <App start={saved || initial()} />,
-  );
+  createRoot(document.getElementById("root")!).render(<App start={saved} />);
 }
 void boot();
